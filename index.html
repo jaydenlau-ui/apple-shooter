@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Atomic Orchard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #050505;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        canvas {
+            display: block;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            color: white;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .stats-panel {
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(4px);
+            padding: 15px;
+            border-radius: 12px;
+            border: 2px solid #4ade80;
+            width: fit-content;
+            pointer-events: auto;
+            box-shadow: 0 0 15px rgba(74, 222, 128, 0.2);
+        }
+        .nuclear-progress {
+            height: 10px;
+            background: #1a1a1a;
+            border-radius: 5px;
+            overflow: hidden;
+            margin-top: 8px;
+            border: 1px solid #333;
+        }
+        .nuclear-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #fbbf24, #f59e0b);
+            transition: width 0.3s ease;
+            box-shadow: 0 0 10px #fbbf24;
+        }
+        .modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(10, 15, 25, 0.98);
+            padding: 40px;
+            border-radius: 24px;
+            border: 4px solid #4ade80;
+            text-align: center;
+            pointer-events: auto;
+            min-width: 320px;
+            box-shadow: 0 0 50px rgba(74, 222, 128, 0.3);
+        }
+        .btn {
+            background: #4ade80;
+            color: #064e3b;
+            padding: 16px 32px;
+            border-radius: 12px;
+            font-weight: 900;
+            cursor: pointer;
+            margin-top: 24px;
+            display: inline-block;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            background: #22c55e;
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="ui-overlay">
+        <div class="flex justify-between items-start">
+            <div class="stats-panel">
+                <div class="text-2xl font-black text-green-400">🍎 <span id="appleCount">0</span></div>
+                <div class="text-sm font-bold text-gray-400 mt-1">WAVE <span id="waveDisplay">1</span></div>
+                <div class="text-xs text-gray-500 uppercase tracking-widest">Zombies: <span id="zombieCount">0</span></div>
+                
+                <div class="mt-4 text-[10px] text-yellow-500 font-black uppercase tracking-tighter">Nuclear Core Stability</div>
+                <div class="nuclear-progress"><div id="nuclearBar" class="nuclear-bar" style="width: 0%"></div></div>
+            </div>
+            
+            <div class="stats-panel text-right">
+                <div class="text-2xl font-black text-red-500"><span id="hpDisplay">100</span><span class="text-sm">%</span></div>
+                <div class="text-[10px] text-gray-400 font-bold uppercase">Farmer Integrity</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="gameModal" class="modal">
+        <h1 id="modalTitle" class="text-5xl font-black text-green-400 mb-2 italic tracking-tighter">ATOMIC ORCHARD</h1>
+        <div class="w-full h-1 bg-green-900 mb-6"></div>
+        <p id="modalText" class="text-gray-400 leading-relaxed mb-6">
+            Zombies are invading the grove.<br>
+            Harvest <span class="text-red-500 font-bold">Apples</span> from trees.<br>
+            Kill them with <span class="text-yellow-500 font-bold">Nuclear Rounds</span>.<br>
+            <span class="text-white">7 Hits required for core breach.</span>
+        </p>
+        <div id="startBtn" class="btn">Initiate Harvest</div>
+    </div>
+</div>
+
+<script>
+/**
+ * ATOMIC ORCHARD - DETAILED EDITION
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const appleCountEl = document.getElementById('appleCount');
+const waveDisplay = document.getElementById('waveDisplay');
+const zombieCountEl = document.getElementById('zombieCount');
+const hpDisplay = document.getElementById('hpDisplay');
+const nuclearBar = document.getElementById('nuclearBar');
+const gameModal = document.getElementById('gameModal');
+const modalTitle = document.getElementById('modalTitle');
+const modalText = document.getElementById('modalText');
+const startBtn = document.getElementById('startBtn');
+
+// Game State
+let gameState = 'MENU';
+let tick = 0;
+let player = {
+    x: 0, y: 0, 
+    radius: 20, 
+    speed: 4.5, 
+    apples: 10, 
+    hp: 100, 
+    maxHp: 100,
+    nuclearCharge: 0,
+    facing: 1, // 1 for right, -1 for left
+    isMoving: false
+};
+let trees = [];
+let zombies = [];
+let projectiles = [];
+let particles = [];
+let floatingTexts = [];
+let wave = 1;
+let keys = {};
+let mousePos = { x: 0, y: 0 };
+
+const ZOMBIE_MAX_HP = 7;
+const HARVEST_RANGE = 70;
+const MAP_SIZE = 2500;
+
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+window.addEventListener('mousemove', e => {
+    mousePos.x = e.clientX;
+    mousePos.y = e.clientY;
+});
+window.addEventListener('mousedown', () => {
+    if (gameState === 'PLAYING') fireApple();
+});
+
+function initGame() {
+    player = {
+        x: MAP_SIZE / 2,
+        y: MAP_SIZE / 2,
+        radius: 20,
+        speed: 4.5,
+        apples: 15,
+        hp: 100,
+        maxHp: 100,
+        nuclearCharge: 0,
+        facing: 1,
+        isMoving: false
+    };
+    trees = [];
+    zombies = [];
+    projectiles = [];
+    particles = [];
+    floatingTexts = [];
+    wave = 1;
+    
+    for (let i = 0; i < 20; i++) {
+        trees.push({
+            x: Math.random() * (MAP_SIZE - 400) + 200,
+            y: Math.random() * (MAP_SIZE - 400) + 200,
+            growth: 1,
+            seed: Math.random() * 100
+        });
+    }
+    
+    spawnWave();
+    gameState = 'PLAYING';
+    gameModal.style.display = 'none';
+}
+
+function spawnWave() {
+    const count = 4 + (wave * 3);
+    for (let i = 0; i < count; i++) {
+        let zx, zy;
+        do {
+            zx = Math.random() * MAP_SIZE;
+            zy = Math.random() * MAP_SIZE;
+        } while (dist(player.x, player.y, zx, zy) < 700);
+
+        zombies.push({
+            x: zx,
+            y: zy,
+            hp: ZOMBIE_MAX_HP,
+            speed: 1.2 + (wave * 0.12),
+            radius: 22,
+            animOffset: Math.random() * Math.PI * 2,
+            type: Math.random() > 0.8 ? 'large' : 'normal'
+        });
+    }
+}
+
+function dist(x1, y1, x2, y2) {
+    return Math.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2);
+}
+
+function fireApple() {
+    if (player.apples <= 0) return;
+
+    player.apples--;
+    player.nuclearCharge++;
+    
+    const angle = Math.atan2(
+        mousePos.y - canvas.height / 2,
+        mousePos.x - canvas.width / 2
+    );
+
+    const isNuclear = player.nuclearCharge >= 5;
+    if (isNuclear) player.nuclearCharge = 0;
+
+    projectiles.push({
+        x: player.x,
+        y: player.y - 10,
+        vx: Math.cos(angle) * 12,
+        vy: Math.sin(angle) * 12,
+        radius: isNuclear ? 15 : 7,
+        isNuclear: isNuclear,
+        life: 120,
+        rotation: 0
+    });
+}
+
+function createExplosion(x, y, color, count = 12) {
+    for (let i = 0; i < count; i++) {
+        particles.push({
+            x, y,
+            vx: (Math.random() - 0.5) * 8,
+            vy: (Math.random() - 0.5) * 8,
+            life: 1.0,
+            size: Math.random() * 4 + 2,
+            color
+        });
+    }
+}
+
+function addFloatingText(x, y, text, color) {
+    floatingTexts.push({ x, y, text, color, life: 1.0 });
+}
+
+function update() {
+    if (gameState !== 'PLAYING') return;
+    tick++;
+
+    // Movement logic
+    let dx = 0;
+    let dy = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) dy -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) dy += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+
+    player.isMoving = (dx !== 0 || dy !== 0);
+    if (player.isMoving) {
+        const mag = Math.sqrt(dx * dx + dy * dy);
+        player.x += (dx / mag) * player.speed;
+        player.y += (dy / mag) * player.speed;
+        if (dx !== 0) player.facing = dx > 0 ? 1 : -1;
+    }
+
+    player.x = Math.max(0, Math.min(MAP_SIZE, player.x));
+    player.y = Math.max(0, Math.min(MAP_SIZE, player.y));
+
+    // Update Trees
+    trees.forEach(tree => {
+        if (tree.growth < 1) tree.growth += 0.0015;
+        if (tree.growth >= 1 && dist(player.x, player.y, tree.x, tree.y) < HARVEST_RANGE) {
+            tree.growth = 0;
+            player.apples += 7;
+            addFloatingText(tree.x, tree.y - 50, "+7 APPLES", "#4ade80");
+            createExplosion(tree.x, tree.y - 40, '#ef4444', 8);
+        }
+    });
+
+    // Update Projectiles
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        const p = projectiles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        p.rotation += 0.2;
+
+        zombies.forEach((z) => {
+            if (dist(p.x, p.y, z.x, z.y) < p.radius + z.radius) {
+                const dmg = p.isNuclear ? 7 : 1;
+                z.hp -= dmg;
+                createExplosion(p.x, p.y, p.isNuclear ? '#fbbf24' : '#ef4444', 15);
+                p.life = 0;
+            }
+        });
+
+        if (p.life <= 0) projectiles.splice(i, 1);
+    }
+
+    // Update Zombies
+    for (let i = zombies.length - 1; i >= 0; i--) {
+        const z = zombies[i];
+        const angle = Math.atan2(player.y - z.y, player.x - z.x);
+        z.x += Math.cos(angle) * z.speed;
+        z.y += Math.sin(angle) * z.speed;
+
+        if (dist(player.x, player.y, z.x, z.y) < player.radius + z.radius) {
+            player.hp -= 0.4;
+            if (player.hp <= 0) gameOver();
+        }
+
+        if (z.hp <= 0) {
+            createExplosion(z.x, z.y, '#2d2d2d', 20);
+            zombies.splice(i, 1);
+        }
+    }
+
+    // Update Floating Text & Particles
+    floatingTexts.forEach((ft, i) => {
+        ft.y -= 1;
+        ft.life -= 0.02;
+        if (ft.life <= 0) floatingTexts.splice(i, 1);
+    });
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy;
+        p.life -= 0.025;
+        if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    if (zombies.length === 0) {
+        wave++;
+        player.hp = Math.min(player.maxHp, player.hp + 25);
+        spawnWave();
+        addFloatingText(player.x, player.y - 40, "WAVE COMPLETE", "#fbbf24");
+    }
+
+    appleCountEl.innerText = player.apples;
+    waveDisplay.innerText = wave;
+    zombieCountEl.innerText = zombies.length;
+    hpDisplay.innerText = Math.ceil(player.hp);
+    nuclearBar.style.width = (player.nuclearCharge / 5 * 100) + '%';
+}
+
+function drawPlayer(x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(player.facing, 1);
+
+    const bob = player.isMoving ? Math.sin(tick * 0.2) * 4 : 0;
+    const legSwing = player.isMoving ? Math.sin(tick * 0.2) * 8 : 0;
+
+    // Body (Overalls)
+    ctx.fillStyle = '#1d4ed8'; // Blue denim
+    ctx.fillRect(-12, -25 + bob, 24, 20);
+    
+    // Shirt
+    ctx.fillStyle = '#ef4444'; // Red flannel
+    ctx.fillRect(-12, -35 + bob, 24, 10);
+    
+    // Head
+    ctx.fillStyle = '#ffdbac';
+    ctx.beginPath();
+    ctx.arc(0, -42 + bob, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eyes
+    ctx.fillStyle = '#000';
+    ctx.fillRect(3, -45 + bob, 2, 2);
+
+    // Hat (Detailed)
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(-18, -48 + bob, 36, 4); // Brim
+    ctx.fillRect(-10, -58 + bob, 20, 10); // Top
+    ctx.strokeStyle = '#92400e';
+    ctx.strokeRect(-10, -58 + bob, 20, 10);
+
+    // Legs
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(-10, -5 + bob, 8, 10 + legSwing); // Leg 1
+    ctx.fillRect(2, -5 + bob, 8, 10 - legSwing);  // Leg 2
+
+    // Arms
+    ctx.fillStyle = '#ffdbac';
+    const armAngle = player.isMoving ? Math.sin(tick * 0.2) : 0.5;
+    ctx.save();
+    ctx.translate(-12, -30 + bob);
+    ctx.rotate(armAngle);
+    ctx.fillRect(0, 0, 6, 15);
+    ctx.restore();
+
+    ctx.restore();
+}
+
+function drawZombie(z) {
+    ctx.save();
+    ctx.translate(z.x, z.y);
+    const bob = Math.sin(tick * 0.1 + z.animOffset) * 3;
+    const shake = Math.sin(tick * 0.5) * (z.hp < 3 ? 2 : 0);
+
+    // Stony Body
+    ctx.fillStyle = '#4b5563';
+    ctx.beginPath();
+    ctx.moveTo(-15 + shake, 10);
+    ctx.lineTo(15 + shake, 10);
+    ctx.lineTo(10 + shake, -25 + bob);
+    ctx.lineTo(-10 + shake, -25 + bob);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cracked details
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-5, -10); ctx.lineTo(5, 0);
+    ctx.moveTo(0, -20); ctx.lineTo(-8, -15);
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = '#374151';
+    ctx.beginPath();
+    ctx.arc(0 + shake, -35 + bob, 14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing Eyes
+    ctx.fillStyle = '#4ade80';
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = '#4ade80';
+    ctx.beginPath(); ctx.arc(-6 + shake, -38 + bob, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(6 + shake, -38 + bob, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Arms (Lumbering forward)
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(8 + shake, -25 + bob, 15, 6);
+
+    // HP Bar
+    const barW = 40;
+    ctx.fillStyle = '#111';
+    ctx.fillRect(-barW/2, -60, barW, 6);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-barW/2, -60, barW * (z.hp / ZOMBIE_MAX_HP), 6);
+
+    ctx.restore();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const camX = canvas.width / 2 - player.x;
+    const camY = canvas.height / 2 - player.y;
+
+    ctx.save();
+    ctx.translate(camX, camY);
+
+    // Ground Texture
+    ctx.fillStyle = '#0a0a0a';
+    ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+    
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= MAP_SIZE; i += 100) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, MAP_SIZE); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(MAP_SIZE, i); ctx.stroke();
+    }
+
+    // Draw Trees
+    trees.forEach(t => {
+        const wind = Math.sin(tick * 0.02 + t.seed) * 5;
+        // Trunk
+        ctx.fillStyle = '#27160c';
+        ctx.fillRect(t.x - 12, t.y - 20, 24, 45);
+        // Foliage Layers
+        ctx.fillStyle = '#064e3b';
+        ctx.beginPath(); ctx.arc(t.x + wind, t.y - 40, 45, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#065f46';
+        ctx.beginPath(); ctx.arc(t.x + wind*1.5 - 10, t.y - 60, 35, 0, Math.PI * 2); ctx.fill();
+        
+        if (t.growth >= 1) {
+            ctx.fillStyle = '#ef4444';
+            for (let i = 0; i < 6; i++) {
+                const offX = Math.sin(i * 1.5) * 25;
+                const offY = Math.cos(i * 1.5) * 25;
+                ctx.beginPath();
+                ctx.arc(t.x + offX + wind, t.y - 50 + offY, 7, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#fff'; // Reflection
+                ctx.fillRect(t.x + offX + wind + 2, t.y - 52 + offY, 2, 2);
+                ctx.fillStyle = '#ef4444';
+            }
+        } else {
+            ctx.fillStyle = 'rgba(74, 222, 128, 0.2)';
+            ctx.beginPath(); ctx.arc(t.x, t.y - 45, 45 * t.growth, 0, Math.PI * 2); ctx.fill();
+        }
+    });
+
+    // Draw Zombies
+    zombies.forEach(drawZombie);
+
+    // Projectiles
+    projectiles.forEach(p => {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotation);
+        
+        if (p.isNuclear) {
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#facc15';
+            ctx.fillStyle = '#facc15';
+            // Pulsing nucleus
+            const pulse = 1 + Math.sin(tick * 0.5) * 0.2;
+            ctx.beginPath(); ctx.arc(0, 0, p.radius * pulse, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-p.radius, -2, p.radius*2, 4); // "Rings"
+        } else {
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath(); ctx.arc(0, 0, p.radius, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#22c55e'; // Stem
+            ctx.fillRect(-2, -p.radius - 2, 4, 6);
+        }
+        ctx.restore();
+    });
+
+    // Particles
+    particles.forEach(p => {
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1.0;
+
+    // Floating Text
+    floatingTexts.forEach(ft => {
+        ctx.globalAlpha = ft.life;
+        ctx.fillStyle = ft.color;
+        ctx.font = 'bold 20px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(ft.text, ft.x, ft.y);
+    });
+    ctx.globalAlpha = 1.0;
+
+    drawPlayer(player.x, player.y);
+
+    ctx.restore();
+
+    requestAnimationFrame(draw);
+}
+
+function gameOver() {
+    gameState = 'GAMEOVER';
+    modalTitle.innerText = "HARVEST FAILED";
+    modalTitle.style.color = "#ef4444";
+    modalText.innerHTML = `Area lost at Wave ${wave}.<br>Mutation levels: Critical.`;
+    startBtn.innerText = "Re-Deploy";
+    gameModal.style.display = 'block';
+}
+
+startBtn.addEventListener('click', initGame);
+
+// Update loop (separate from render for consistency)
+setInterval(update, 1000/60);
+draw();
+</script>
+</body>
+</html>
